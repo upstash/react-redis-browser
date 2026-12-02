@@ -1,24 +1,20 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
-import { IconArrowLeft, IconChevronRight, IconDots, IconHome } from "@tabler/icons-react"
+import { IconChevronRight, IconDots } from "@tabler/icons-react"
 import { flushSync } from "react-dom"
 
-import { collapseCrumbs, getFolderCrumbs, getParentFolder } from "@/lib/folders"
+import { collapseCrumbs, getFolderCrumbs } from "@/lib/folders"
 import { cn } from "@/lib/utils"
-import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SimpleTooltip } from "@/components/ui/tooltip"
 
 import { useKeys } from "../../hooks/use-keys"
-import { ViewToggle } from "./view-toggle"
+import { ViewMenu } from "./view-toggle"
 
 // Longer paths keep the first and the last crumbs and fold the middle into a menu. Narrow
 // sidebars fold more, so that the open folder stays readable.
@@ -92,30 +88,26 @@ export const FolderBreadcrumb = () => {
     <nav
       ref={navRef}
       aria-label="Folder path"
-      className="browser-folder-path flex h-9 shrink-0 items-center gap-0.5 rounded-xl bg-zinc-100 px-1.5 text-[13px] dark:bg-zinc-200"
+      className="browser-folder-path flex h-10 shrink-0 items-center gap-1 border-b border-zinc-200 pl-2 pr-1.5 text-[13px] dark:border-zinc-300"
     >
-      <SimpleTooltip content={folder ? "Up one folder" : undefined}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-zinc-500 shadow-none hover:bg-zinc-200 hover:text-zinc-900 dark:hover:bg-zinc-300"
-          disabled={!folder}
-          aria-label="Up one folder"
-          onClick={() => setFolder(getParentFolder(folder, delimiter))}
-        >
-          <IconArrowLeft size={16} />
-        </Button>
-      </SimpleTooltip>
-
       <div className="flex min-w-0 grow items-center gap-0.5 overflow-hidden">
-        <button
-          className={cn(crumbClassName, "shrink-0 gap-1", !folder && "font-medium text-zinc-900")}
-          onClick={() => setFolder("")}
-          aria-current={folder ? undefined : "page"}
-        >
-          <IconHome size={14} className="shrink-0" />
-          {!folder && <span>All keys</span>}
-        </button>
+        {/* The top level is named by the delimiter, like "/" is the root of a file path */}
+        <SimpleTooltip content="Top level">
+          <button
+            className={cn(
+              crumbClassName,
+              "min-w-6 justify-center font-mono font-semibold text-zinc-700",
+              !folder && "text-zinc-900"
+            )}
+            onClick={() => setFolder("")}
+            aria-label={`${delimiter} Top level`}
+            aria-current={folder ? undefined : "page"}
+          >
+            {/* Show spaces, so a space delimiter is not a blank button */}
+            {delimiter.replaceAll(" ", "␣")}
+          </button>
+        </SimpleTooltip>
+        {!folder && <span className="truncate px-1 font-medium text-zinc-900">All keys</span>}
 
         {visible.map((crumb) => (
           <Fragment key={crumb === "hidden" ? "hidden" : crumb.folder}>
@@ -162,72 +154,7 @@ export const FolderBreadcrumb = () => {
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        <DelimiterSetting />
-        <ViewToggle />
-      </div>
+      <ViewMenu />
     </nav>
-  )
-}
-
-const DelimiterSetting = () => {
-  const { folderDelimiter, setFolderDelimiter } = useDatabrowserStore()
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState(folderDelimiter)
-
-  const save = () => {
-    if (value && value !== folderDelimiter) setFolderDelimiter(value)
-    setOpen(false)
-  }
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(isOpen) => {
-        setOpen(isOpen)
-        if (isOpen) setValue(folderDelimiter)
-      }}
-    >
-      <SimpleTooltip content={open ? undefined : "Folder delimiter"}>
-        <PopoverTrigger asChild>
-          <button
-            className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-white px-1.5 font-mono text-xs text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900"
-            aria-label="Folder delimiter"
-          >
-            {folderDelimiter}
-          </button>
-        </PopoverTrigger>
-      </SimpleTooltip>
-      <PopoverContent align="end" className="w-64 p-3">
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(e) => {
-            e.preventDefault()
-            save()
-          }}
-        >
-          <label htmlFor="folder-delimiter" className="text-sm font-medium text-zinc-900">
-            Folder delimiter
-          </label>
-          <p className="text-xs text-zinc-500">
-            Keys are grouped into folders at this character, like <code>:</code> in{" "}
-            <code>user:1:profile</code>.
-          </p>
-          <div className="flex gap-2">
-            <Input
-              id="folder-delimiter"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              maxLength={8}
-              className="h-8 font-mono"
-              autoFocus
-            />
-            <Button type="submit" size="default" variant="primary" disabled={!value}>
-              Save
-            </Button>
-          </div>
-        </form>
-      </PopoverContent>
-    </Popover>
   )
 }

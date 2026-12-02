@@ -3,7 +3,8 @@ import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
 import { IconSearch, IconX } from "@tabler/icons-react"
 
-import { cn, fromKeySearchPattern, toKeySearchPattern } from "@/lib/utils"
+import { getFolderCrumbs } from "@/lib/folders"
+import { fromKeySearchPattern, toKeySearchPattern } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -66,8 +67,11 @@ export const SearchInput = () => {
   const inputRef = useRef<HTMLInputElement>(null)
   const historyItemRefs = useRef<(HTMLButtonElement | null)[]>([])
 
-  // Inside a folder the search is relative to it, so the folder shows as a fixed prefix
+  // Inside a folder the search is relative to it; the bar above the list shows the path
   const prefix = folderView.enabled ? folderView.folder : ""
+  const folderName = prefix
+    ? getFolderCrumbs(prefix, folderView.delimiter).at(-1)?.name || "(empty)"
+    : undefined
 
   // The input holds what the user typed; only the applied filter is a glob pattern
   const handleSubmit = (value: string) => {
@@ -145,7 +149,7 @@ export const SearchInput = () => {
           <div
             className="flex h-8 items-center rounded-md border border-zinc-300 bg-white font-normal"
             onMouseDown={(e) => {
-              // Clicking the prefix focuses the input
+              // Clicking the icon focuses the input
               if (e.target !== inputRef.current) {
                 e.preventDefault()
                 inputRef.current?.focus()
@@ -153,21 +157,10 @@ export const SearchInput = () => {
             }}
           >
             <IconSearch size={16} className="ml-2.5 shrink-0 text-zinc-400" />
-            {prefix && (
-              // Cut long folders from the left, the end is closest to the keys
-              <span
-                dir="rtl"
-                title={prefix}
-                className="ml-1.5 max-w-[50%] shrink-0 cursor-text truncate text-sm text-zinc-400"
-              >
-                <span dir="ltr">{prefix}</span>
-              </span>
-            )}
             <Input
               ref={inputRef}
-              // A placeholder after the prefix would read like part of the key
-              placeholder={prefix ? undefined : "Search"}
-              className={cn("h-full min-w-0 border-none pr-6", prefix ? "pl-0" : "pl-1.5")}
+              placeholder={folderName === undefined ? "Search" : `Search in ${folderName}`}
+              className="h-full min-w-0 border-none pl-1.5 pr-6"
               onKeyDown={handleKeyDown}
               onChange={(e) => {
                 setState(e.currentTarget.value)

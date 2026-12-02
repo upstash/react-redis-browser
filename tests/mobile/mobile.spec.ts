@@ -356,7 +356,7 @@ test("a server without folders gets the flat list from one folder scan that does
   await page.waitForTimeout(500)
   expect(mockLog.commands.filter((command) => command.includes("DELIMITER"))).toHaveLength(1)
   expect(mockLog.failedResponses).toBe(0)
-  await expect(page.getByRole("radiogroup", { name: "Key list view" })).not.toBeAttached()
+  await expect(page.getByRole("button", { name: "View options" })).not.toBeAttached()
 })
 
 test.describe("folders", () => {
@@ -365,7 +365,7 @@ test.describe("folders", () => {
   test("folders open on touch and show the keys inside", async ({ page }) => {
     const folder = page.locator('[data-folder="customer:"]')
     await expect(folder).toContainText("99+")
-    await expect(page.getByRole("radiogroup", { name: "Key list view" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "View options" })).toBeVisible()
     // A folder with a single key shows as the key
     await expect(page.locator(`[data-key="${longKey}"]`)).toBeVisible()
     const row = page.locator(`[data-key="${keys[0]}"]`)
@@ -377,7 +377,7 @@ test.describe("folders", () => {
     await expect(page.getByRole("textbox", { name: "editor" })).toHaveValue(`Value for ${keys[0]}`)
     await page.getByRole("button", { name: "Back to keys" }).tap()
     await expect(row).toBeVisible()
-    await page.getByRole("button", { name: "Up one folder" }).tap()
+    await page.getByRole("button", { name: "Top level" }).tap()
     await expect(folder).toBeVisible()
     await expect(row).not.toBeAttached()
   })
