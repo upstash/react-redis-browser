@@ -158,12 +158,11 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
     if (response.error !== undefined) mockLog.failedResponses += 1
     await route.fulfill({ status: response.error === undefined ? 200 : 400, json: response })
   })
+  // Folder tests install their own scan routes or storage before the first navigation.
+  // Loading the Vite module graph twice can consume the whole CI timeout.
+  if (folders) return
   await page.goto(`/tests/mobile/index.html${searchMode ? "?search" : ""}`)
-  await expect(
-    folders
-      ? page.locator('[data-folder="customer:"]')
-      : page.getByRole("button", { name: keys[0], exact: true })
-  ).toBeVisible()
+  await expect(page.getByRole("button", { name: keys[0], exact: true })).toBeVisible()
 })
 
 test("touch opens a full-width detail, and Back restores list scroll", async ({ page }) => {
@@ -382,6 +381,7 @@ test.describe("folders", () => {
   test.use({ folders: true })
 
   test("folders open on touch and show the keys inside", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
     const folder = page.locator('[data-folder="customer:"]')
     await expect(folder).toContainText("10+")
     await expect(page.getByRole("button", { name: "View options" })).toBeVisible()
@@ -402,6 +402,7 @@ test.describe("folders", () => {
   })
 
   test("opening a folder in another tab keeps its type filter", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
     await page.getByRole("combobox").tap()
     await page.getByRole("option", { name: "Hash", exact: true }).tap()
     const folder = page.locator('[data-folder="customer:"]')
@@ -414,6 +415,7 @@ test.describe("folders", () => {
   })
 
   test("a new tab refreshes a cached folder after a key is added", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
     await page.setViewportSize({ width: 1200, height: 800 })
     const folder = page.locator('[data-folder="customer:"]')
     await folder.click()
@@ -439,7 +441,7 @@ test.describe("folders", () => {
         : ["customer:", "folder", "10+", ...keys.flatMap((key) => ["other" + key, "folder", "1"])]
       await route.fulfill({ json: [{ result: encode(["0", rows]) }] })
     })
-    await page.reload()
+    await page.goto("/tests/mobile/index.html")
     await page.locator('[data-folder="customer:"]').tap()
     await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
     const viewport = page.locator(".browser-sidebar [data-radix-scroll-area-viewport]")
@@ -465,6 +467,7 @@ test.describe("folders", () => {
   })
 
   test("long-press opens folder actions without a native contextmenu event", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
     await page
       .locator('[data-folder="customer:"]')
       .dispatchEvent("pointerdown", { pointerType: "touch" })
@@ -473,6 +476,8 @@ test.describe("folders", () => {
   })
 
   test("a saved folder search keeps its scope from the first scan", async ({ page, mockLog }) => {
+    // This case intentionally loads the whole app twice to test a real persisted session.
+    test.slow()
     await page.goto("/tests/mobile/index.html?persist")
     await page.locator('[data-folder="customer:"]').tap()
     const search = page.getByPlaceholder("Search in customer")
@@ -491,6 +496,7 @@ test.describe("folders", () => {
   })
 
   test("history replays literal folder names from the root", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html")
     await page.locator('[data-folder="cache[1]:"]').tap()
     const search = page.getByRole("textbox", { name: /Search/ })
     await search.fill("item")
@@ -511,13 +517,14 @@ test.describe("folders", () => {
           : ["0", ["z:", "folder", "2"]]
       await route.fulfill({ json: [{ result: encode(result) }] })
     })
-    await page.reload()
+    await page.goto("/tests/mobile/index.html")
     await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
     const last = page.locator("[data-key], [data-folder]").last()
     await expect(last).toHaveAttribute("data-folder", "z:")
   })
 
   test("bulk actions cannot include a selection hidden by a folder change", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
     await page.setViewportSize({ width: 1200, height: 800 })
     await page.locator('[data-folder="customer:"]').click()
     await page.locator(`[data-key="${keys[0]}"]`).click()
