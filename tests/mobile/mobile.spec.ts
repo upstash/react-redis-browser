@@ -393,6 +393,14 @@ test.describe("folders", () => {
     await expect(row).not.toBeAttached()
   })
 
+  test("long-press opens folder actions without a native contextmenu event", async ({ page }) => {
+    await page
+      .locator('[data-folder="customer:"]')
+      .dispatchEvent("pointerdown", { pointerType: "touch" })
+    await expect(page.getByRole("menuitem", { name: "Open folder" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /Delete/ })).not.toBeAttached()
+  })
+
   test("a saved folder search keeps its scope from the first scan", async ({ page, mockLog }) => {
     await page.goto("/tests/mobile/index.html?persist")
     await page.locator('[data-folder="customer:"]').tap()

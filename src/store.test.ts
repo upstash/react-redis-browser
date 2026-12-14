@@ -80,6 +80,19 @@ describe("folders", () => {
     })
   })
 
+  test("changing the delimiter in flat mode preserves the global search", () => {
+    const {
+      store,
+      ids: [id],
+    } = setup()
+    const state = store.getState()
+    state.setFolder(id, "user:")
+    state.setKeyListView("flat")
+    state.setSearchKey(id, "global*")
+    state.setFolderDelimiter("/")
+    expect(store.getState().tabs[0][1]).toMatchObject({ folder: "", search: { key: "global*" } })
+  })
+
   test("changing the delimiter resets closed folders too, without clearing root searches", () => {
     const {
       store,

@@ -258,12 +258,13 @@ const createTabData = (id: TabId): TabData => ({
 
 // Changing the delimiter invalidates saved folder paths, including those in closed tabs.
 // Keep open editors and searches that were not relative to the old folder.
-const resetFolder = (tab: TabData): TabData =>
+const resetFolder = (tab: TabData, view: KeyListView): TabData =>
   tab.folder
     ? {
         ...tab,
         folder: "",
-        search: tab.search.type === "search" ? tab.search : { ...tab.search, key: "" },
+        search:
+          view === "flat" || tab.search.type === "search" ? tab.search : { ...tab.search, key: "" },
       }
     : tab
 
@@ -691,8 +692,10 @@ export const storeCreator: StateCreator<DatabrowserStore> = (set, get) => {
     setFolderDelimiter: (delimiter) => {
       set((old) => ({
         folderDelimiter: delimiter,
-        tabs: old.tabs.map(([id, data]) => [id, resetFolder(data)]),
-        closedTabs: old.closedTabs.map((group) => group.map((tab) => resetFolder(tab))),
+        tabs: old.tabs.map(([id, data]) => [id, resetFolder(data, old.keyListView)]),
+        closedTabs: old.closedTabs.map((group) =>
+          group.map((tab) => resetFolder(tab, old.keyListView))
+        ),
       }))
     },
   }

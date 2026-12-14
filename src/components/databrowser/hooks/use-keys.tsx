@@ -130,7 +130,7 @@ const SCAN_COUNTS = [100, 500, 1000]
 // and let the user explicitly continue (see `scan.paused`).
 const MAX_SCANS_PER_FETCH = 20
 
-type ScanResult = { cursor: string; keys: KeyListEntry[] }
+type ScanResult = { cursor: string; keys: KeyListEntry[]; folderSupport?: boolean }
 
 export const KeysProvider = ({ children }: PropsWithChildren) => {
   const { active, search, valuesSearch, isValuesSearchSelected } = useTab()
@@ -183,18 +183,12 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
     } catch (error) {
       if (!isFolderScanUnsupported(error)) throw error
 
-      // Switches this tab's query key to the flat list for the session. That query does
-      // the scan, this one ends with an empty page.
-      queryClient.setQueryData([FOLDER_SUPPORT_QUERY_KEY], false)
-      return { cursor: "0", keys: [] }
-    }
-
-    if (queryClient.getQueryData([FOLDER_SUPPORT_QUERY_KEY]) !== true) {
-      queryClient.setQueryData([FOLDER_SUPPORT_QUERY_KEY], true)
+      // Switch to the flat query, which will do its own scan.
+      return { cursor: "0", keys: [], folderSupport: false }
     }
 
     const [newCursor, values] = result
-    return { cursor: newCursor, keys: parseFolderScan(values) }
+    return { cursor: newCursor, keys: parseFolderScan(values), folderSupport: true }
   }
 
   // Redis default key scan
@@ -313,8 +307,7 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
         ? redisSearchIndexScan
         : redisFolderScan
 
-    const result = await scanFunction({ count, cursor })
-    return [result.cursor, result.keys] as const
+    return scanFunction({ count, cursor })
   }
 
   /**
@@ -330,13 +323,22 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
    * filter/type change cancels the in-flight scan instead of churning in the
    * background.
    */
-  const scanUntilAvailable = async (cursor: string, signal?: AbortSignal) => {
+  const scanUntilAvailable = async (cursor: string, signal: AbortSignal) => {
     let scannedKeys = 0
     for (let i = 0; ; i++) {
-      if (signal?.aborted) throw new DOMException("Scan aborted", "AbortError")
+      signal.throwIfAborted()
 
       const count = SCAN_COUNTS[i] ?? SCAN_COUNTS.at(-1)
-      const [newCursor, values] = await performScan(count, cursor)
+      const { cursor: newCursor, keys: values, folderSupport } = await performScan(count, cursor)
+      // A database switch clears the shared cache and cancels in-flight queries.
+      // Never publish the old database's response after that point.
+      signal.throwIfAborted()
+      if (
+        folderSupport !== undefined &&
+        queryClient.getQueryData([FOLDER_SUPPORT_QUERY_KEY]) !== folderSupport
+      ) {
+        queryClient.setQueryData([FOLDER_SUPPORT_QUERY_KEY], folderSupport)
+      }
       cursor = newCursor
       // SCAN examines at most ~1000 keys per call on Upstash REST (see SCAN_COUNTS).
       scannedKeys += Math.min(count, 1000)
@@ -360,6 +362,7 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
     queryFn: async ({ pageParam: lastCursor, signal }) => {
       const { cursor, values, scannedKeys, paused } = await scanUntilAvailable(lastCursor, signal)
 
+      signal.throwIfAborted()
       // Save in cache to not send additional requests with useFetchKeyType
       for (const entry of values) {
         if (entry.kind === "key")

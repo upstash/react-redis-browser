@@ -1,4 +1,4 @@
-import { useState, type PropsWithChildren } from "react"
+import { useRef, useState, type PropsWithChildren, type SyntheticEvent } from "react"
 import { useDatabrowserStore } from "@/store"
 import { useTab, useTabId } from "@/tab-provider"
 import { ContextMenuSeparator } from "@radix-ui/react-context-menu"
@@ -19,12 +19,36 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
   const { mutateAsync: deleteKey } = useDeleteKey()
   const [isAlertOpen, setAlertOpen] = useState(false)
   const [contextKeys, setContextKeys] = useState<string[]>([])
-  // Set instead of contextKeys when a folder row is right clicked
+  // Set instead of contextKeys when opening a folder menu
   const [contextFolder, setContextFolder] = useState<string>()
   const { addTab, openKeyInNewTab, setFolder: setFolderGlobal } = useDatabrowserStore()
   const { selectedKeys, isValuesSearchSelected, setFolder } = useTab()
   const tabId = useTabId()
   const { keys } = useKeys()
+
+  // Radix opens a touch/pen long-press menu from pointerdown without a contextmenu
+  // event. Remember the target, but only compute bulk actions when the menu opens.
+  const target = useRef<HTMLElement | null>(null)
+  const rememberTarget = (event: SyntheticEvent) => {
+    const row = (event.target as Element).closest<HTMLElement>("[data-folder], [data-key]")
+    target.current = row
+    if (!row) event.preventDefault()
+  }
+  const handleOpenChange = (open: boolean) => {
+    if (!open) return
+    const { folder, key } = target.current?.dataset ?? {}
+    setContextFolder(folder)
+    if (key === undefined) {
+      setContextKeys([])
+    } else if (selectedKeys.includes(key)) {
+      // A view change can hide a selection while its editor stays open. Never
+      // include keys outside the current list in a bulk action.
+      const listed = new Set(keys.map(([name]) => name))
+      setContextKeys(selectedKeys.filter((name) => listed.has(name)))
+    } else {
+      setContextKeys([key])
+    }
+  }
 
   return (
     <>
@@ -40,37 +64,11 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
           setAlertOpen(false)
         }}
       />
-      <ContextMenu modal={false}>
+      <ContextMenu modal={false} onOpenChange={handleOpenChange}>
         <ContextMenuTrigger
-          // NOTE: We did not put the ContextMenu on every key because of performance reasons
-          onContextMenu={(e) => {
-            const el = e.target as HTMLElement
-
-            const folder = el.closest("[data-folder]")
-            if (folder instanceof HTMLElement && folder.dataset.folder !== undefined) {
-              setContextFolder(folder.dataset.folder)
-              setContextKeys([])
-              return
-            }
-            setContextFolder(undefined)
-
-            const key = el.closest("[data-key]")
-
-            if (key && key instanceof HTMLElement && key.dataset.key !== undefined) {
-              const clickedKey = key.dataset.key
-
-              // A view change can hide a selection while its editor stays open. Never
-              // include keys outside the current list in a bulk action.
-              if (selectedKeys.includes(clickedKey)) {
-                const listed = new Set(keys.map(([name]) => name))
-                setContextKeys(selectedKeys.filter((name) => listed.has(name)))
-              } else {
-                // If right-clicking on an unselected key, only set context for context menu
-                setContextKeys([clickedKey])
-              }
-            } else {
-              throw new Error("Key not found")
-            }
+          onContextMenu={rememberTarget}
+          onPointerDown={(event) => {
+            if (event.pointerType !== "mouse") rememberTarget(event)
           }}
         >
           {children}
