@@ -152,6 +152,9 @@ export const DatabrowserInstance = ({
     }
   }, [tabType, isValuesSearchSelected, setIsValuesSearchSelected])
 
+  // Do not start a key scan or a folder probe before the forced view takes effect.
+  if (tabType === "search" && !isValuesSearchSelected) return null
+
   const showEmptyState = isValuesSearchSelected && !isLoading && (!indexes || indexes.length === 0)
 
   return (

@@ -1,7 +1,14 @@
 import { test as base, expect } from "@playwright/test"
 
-const test = base.extend<{ searchMode: boolean }>({
+// Every command the mocked server received, and how many of its replies were HTTP errors
+type MockLog = { commands: unknown[][]; failedResponses: number }
+
+const test = base.extend<{ searchMode: boolean; folders: boolean; mockLog: MockLog }>({
   searchMode: [false, { option: true }],
+  // Whether the mocked server supports SCAN ... DELIMITER, like Upstash Redis with folders
+  folders: [false, { option: true }],
+  // eslint-disable-next-line no-empty-pattern
+  mockLog: async ({}, use) => use({ commands: [], failedResponses: 0 }),
 })
 
 const keys = Array.from({ length: 100 }, (_, index) => `customer:${String(index).padStart(3, "0")}`)
@@ -15,10 +22,35 @@ const encode = (value: unknown): unknown => {
   return value
 }
 
-test.beforeEach(async ({ page, baseURL, searchMode }) => {
+const getType = (key: string) => (key === hashKey ? "hash" : "string")
+
+// An error reply of the mocked Redis server
+class RedisError extends Error {}
+
+/**
+ * Lists `matching` like `SCAN ... DELIMITER d WITHCOUNT`: keys below `prefix` with another
+ * delimiter are grouped into folders, including folders containing a single key.
+ */
+const scanFolders = (matching: string[], prefix: string, delimiter: string) => {
+  const groups = new Map<string, string[]>()
+  for (const key of matching) {
+    const index = key.indexOf(delimiter, prefix.length)
+    const name = index === -1 ? key : key.slice(0, index + delimiter.length)
+    groups.set(name, [...(groups.get(name) ?? []), key])
+  }
+  return [...groups].flatMap(([name, inside]) =>
+    inside[0].includes(delimiter, prefix.length)
+      ? [name, "folder", inside.length > 10 ? "10+" : String(inside.length)]
+      : [name, getType(name), "1"]
+  )
+}
+
+test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
   await page.addInitScript(() => {
     ;(window as any).__PLAYWRIGHT__ = true
   })
+  const createdKeys = new Set<string>()
+  const indexes = new Set(searchMode ? ["idx_customers"] : [])
   await page.route("**/*", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -31,23 +63,47 @@ test.beforeEach(async ({ page, baseURL, searchMode }) => {
       switch (name.toUpperCase()) {
         case "SCAN": {
           const matchIndex = command.indexOf("MATCH")
-          const prefix = matchIndex >= 0 ? String(command[matchIndex + 1]).replaceAll("*", "") : ""
-          const matching = [...keys, hashKey, longKey, ""].filter((key) => key.startsWith(prefix))
+          const prefix =
+            matchIndex >= 0
+              ? String(command[matchIndex + 1])
+                  .replaceAll("*", "")
+                  .replaceAll(/\\(.)/g, "$1")
+              : ""
+          const typeIndex = command.indexOf("TYPE")
+          const type = typeIndex < 0 ? undefined : command[typeIndex + 1]
+          const matching = [
+            ...keys,
+            ...createdKeys,
+            ...indexes,
+            hashKey,
+            longKey,
+            "",
+            ...(folders ? ["cache[1]:item"] : []),
+          ].filter((key) => key.startsWith(prefix) && (!type || getType(key) === type))
+          const delimiterIndex = command.indexOf("DELIMITER")
+          if (delimiterIndex >= 0) {
+            // Servers without folder support reject DELIMITER
+            if (!folders) throw new RedisError("ERR syntax error")
+            return ["0", scanFolders(matching, prefix, String(command[delimiterIndex + 1]))]
+          }
           const withType = command.includes("WITHTYPE")
-          return [
-            "0",
-            withType
-              ? matching.flatMap((key) => [key, key === hashKey ? "hash" : "string"])
-              : matching,
-          ]
+          return ["0", withType ? matching.flatMap((key) => [key, getType(key)]) : matching]
         }
         case "SEARCH.LISTINDEXES": {
-          return [["name", "idx_customers", "type", "STRING"]]
+          return [...indexes].map((index) => ["name", index, "type", "STRING"])
+        }
+        case "SEARCH.CREATE": {
+          indexes.add(key)
+          return "OK"
+        }
+        case "SEARCH.DROP": {
+          indexes.delete(key)
+          return "OK"
         }
         case "SEARCH.DESCRIBE": {
           return [
             "name",
-            "idx_customers",
+            key,
             "type",
             "STRING",
             "prefixes",
@@ -59,6 +115,7 @@ test.beforeEach(async ({ page, baseURL, searchMode }) => {
           ]
         }
         case "SEARCH.QUERY": {
+          if (!indexes.has(key)) throw new RedisError("ERR index not found")
           return [[keys[0], "1", []]]
         }
         case "HSCAN": {
@@ -82,7 +139,11 @@ test.beforeEach(async ({ page, baseURL, searchMode }) => {
         case "MEMORY": {
           return 128
         }
+        case "EXISTS": {
+          return createdKeys.has(key) ? 1 : 0
+        }
         case "SET": {
+          createdKeys.add(key)
           return "OK"
         }
         default: {
@@ -90,12 +151,27 @@ test.beforeEach(async ({ page, baseURL, searchMode }) => {
         }
       }
     }
+    const run = (command: unknown[]): { result?: unknown; error?: string } => {
+      mockLog.commands.push(command)
+      try {
+        return { result: encode(execute(command)) }
+      } catch (error) {
+        if (error instanceof RedisError) return { error: error.message }
+        throw error
+      }
+    }
     const body = request.postDataJSON()
-    const result = Array.isArray(body[0])
-      ? body.map((command: unknown[]) => ({ result: encode(execute(command)) }))
-      : { result: encode(execute(body)) }
-    await route.fulfill({ json: result })
+    // Like Upstash REST, the pipeline endpoint returns errors inside a 200 response, a
+    // single command returns them with a 400.
+    if (Array.isArray(body[0]))
+      return route.fulfill({ json: body.map((command: unknown[]) => run(command)) })
+    const response = run(body)
+    if (response.error !== undefined) mockLog.failedResponses += 1
+    await route.fulfill({ status: response.error === undefined ? 200 : 400, json: response })
   })
+  // Folder tests install their own scan routes or storage before the first navigation.
+  // Loading the Vite module graph twice can consume the whole CI timeout.
+  if (folders) return
   await page.goto(`/tests/mobile/index.html${searchMode ? "?search" : ""}`)
   await expect(page.getByRole("button", { name: keys[0], exact: true })).toBeVisible()
 })
@@ -299,6 +375,277 @@ test("a failed next page waits for an explicit retry", async ({ page }) => {
   await expect.poll(() => cursors).toEqual(["0", "1", "1"])
   await page.waitForTimeout(500)
   expect(cursors).toEqual(["0", "1", "1"])
+})
+
+test("a server without folders gets the flat list from one folder scan that does not fail", async ({
+  page,
+  mockLog,
+}) => {
+  // Give a follow-up support check the time to go out
+  await page.waitForTimeout(500)
+  expect(mockLog.commands.filter((command) => command.includes("DELIMITER"))).toHaveLength(1)
+  expect(mockLog.failedResponses).toBe(0)
+  await expect(page.getByRole("button", { name: "View options" })).not.toBeAttached()
+})
+
+test.describe("index changes with cached folders", () => {
+  test.use({ folders: true, searchMode: true })
+
+  test("a search-only embed does not scan keys before selecting an index", async ({
+    page,
+    mockLog,
+  }) => {
+    await page.goto("/tests/mobile/index.html?searchOnly")
+    await expect(page.getByRole("button", { name: "customer:000 1.00" })).toBeVisible()
+    expect(mockLog.commands.some(([name]) => name === "SCAN")).toBe(false)
+  })
+
+  test("creating an index refreshes a cached key listing", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html?search")
+    const search = page.getByRole("button", { name: "Search", exact: true })
+    const keysTab = page.getByRole("button", { name: "Keys", exact: true })
+    const selector = page.locator(".browser-index-selector button", { hasText: "idx_customers" })
+    await search.tap()
+    await expect(selector).toBeVisible()
+    await keysTab.tap()
+    await expect(page.locator('[data-key="idx_customers"]')).toBeVisible()
+    await search.tap()
+    await selector.tap()
+    await page.getByText("Create a new Index", { exact: true }).tap()
+    await page.getByLabel("Index Key", { exact: true }).fill("idx_orders")
+    await page.getByPlaceholder("user:, post:").fill("order:")
+    await page.getByRole("button", { name: "Create", exact: true }).tap()
+    await expect(page.getByLabel("Index Key", { exact: true })).not.toBeVisible()
+    await keysTab.tap()
+    await expect(page.locator('[data-key="idx_orders"]')).toBeVisible()
+  })
+
+  test("dropping an index does not query it again", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html?search")
+    await page.getByRole("button", { name: "Search", exact: true }).tap()
+    await expect(page.getByRole("button", { name: "customer:000 1.00" })).toBeVisible()
+    await page.getByRole("button", { name: "Index actions" }).tap()
+    await page.getByRole("menuitem", { name: "Delete Index..." }).tap()
+    mockLog.commands.length = 0
+    await page.getByRole("button", { name: "Yes, Delete" }).tap()
+    await expect(page.getByRole("button", { name: "Select an index" })).toBeVisible()
+    expect(mockLog.commands).toContainEqual(["SEARCH.DROP", "idx_customers"])
+    expect(mockLog.commands.some(([name]) => name === "SEARCH.QUERY")).toBe(false)
+  })
+})
+
+test.describe("folders", () => {
+  test.use({ folders: true })
+
+  test("folders open on touch and show the keys inside", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    const folder = page.locator('[data-folder="customer:"]')
+    await expect(folder).toContainText("10+")
+    await expect(page.getByRole("button", { name: "View options" })).toBeVisible()
+    await expect(page.locator('[data-folder="session:"]')).toContainText("1")
+    await expect(page.locator(`[data-key="${longKey}"]`)).not.toBeAttached()
+    const row = page.locator(`[data-key="${keys[0]}"]`)
+    await expect(row).not.toBeAttached()
+    await folder.tap()
+    await expect(row).toHaveText("000")
+    await expect(page.locator(`[data-key="${hashKey}"]`)).toBeAttached()
+    await row.tap()
+    await expect(page.getByRole("textbox", { name: "editor" })).toHaveValue(`Value for ${keys[0]}`)
+    await page.getByRole("button", { name: "Back to keys" }).tap()
+    await expect(row).toBeVisible()
+    await page.getByRole("button", { name: "Top level" }).tap()
+    await expect(folder).toBeVisible()
+    await expect(row).not.toBeAttached()
+  })
+
+  test("opening a folder in another tab keeps its type filter", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.getByRole("combobox").tap()
+    await page.getByRole("option", { name: "Hash", exact: true }).tap()
+    const folder = page.locator('[data-folder="customer:"]')
+    await expect(folder).toContainText("1")
+    await folder.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Open in new tab" }).click()
+    await expect(page.locator(`[data-key="${hashKey}"]`)).toBeVisible()
+    await expect(page.getByRole("combobox")).toHaveText("Hash")
+    await expect(page.locator(`[data-key="${keys[0]}"]`)).not.toBeAttached()
+  })
+
+  test("a new tab refreshes a cached folder after a key is added", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.setViewportSize({ width: 1200, height: 800 })
+    const folder = page.locator('[data-folder="customer:"]')
+    await folder.click()
+    await expect(page.locator(`[data-key="${keys[0]}"]`)).toBeVisible()
+    await page.getByRole("button", { name: "Top level" }).click()
+    await page.getByTestId("add-key-button").click()
+    const input = page.getByPlaceholder("mykey")
+    await input.fill("customer:new")
+    await input.press("Enter")
+    await expect(page.getByRole("dialog")).not.toBeAttached()
+    await folder.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Open in new tab" }).click()
+    await expect(page.locator('[data-key="customer:new"]')).toBeAttached()
+  })
+
+  test("opening a cached folder clears an unsubmitted search and resets scroll", async ({
+    page,
+  }) => {
+    await page.route("https://mobile-test.invalid/**", async (route) => {
+      const [cmd] = route.request().postDataJSON()
+      const rows = cmd.includes("customer:*")
+        ? keys.flatMap((key) => [key, "string", "1"])
+        : ["customer:", "folder", "10+", ...keys.flatMap((key) => ["other" + key, "folder", "1"])]
+      await route.fulfill({ json: [{ result: encode(["0", rows]) }] })
+    })
+    await page.goto("/tests/mobile/index.html")
+    await page.locator('[data-folder="customer:"]').tap()
+    await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
+    const viewport = page.locator(".browser-sidebar [data-radix-scroll-area-viewport]")
+    expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await page.getByPlaceholder("Search in customer").fill("draft")
+    await page.getByRole("button", { name: "Top level" }).tap()
+    await expect(page.getByPlaceholder("Search", { exact: true })).toHaveValue("")
+    const first = page.locator('[data-folder="customer:"]')
+    await expect(first).toBeInViewport()
+
+    const changeDelimiter = async (value: string) => {
+      await page.getByRole("button", { name: "View options" }).tap()
+      const input = page.getByLabel("Folder delimiter")
+      await input.fill(value)
+      await input.press("Enter")
+      await expect(page.getByRole("button", { name: `${value} Top level` })).toBeVisible()
+    }
+    await changeDelimiter("/")
+    await page.locator("[data-folder]").last().scrollIntoViewIfNeeded()
+    expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await changeDelimiter(":")
+    await expect(first).toBeInViewport()
+  })
+
+  test("long-press opens folder actions without a native contextmenu event", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page
+      .locator('[data-folder="customer:"]')
+      .dispatchEvent("pointerdown", { pointerType: "touch" })
+    await expect(page.getByRole("menuitem", { name: "Open folder" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /Delete/ })).not.toBeAttached()
+  })
+
+  test("a saved folder search keeps its scope from the first scan", async ({ page, mockLog }) => {
+    // This case intentionally loads the whole app twice to test a real persisted session.
+    test.slow()
+    await page.goto("/tests/mobile/index.html?persist")
+    await page.locator('[data-folder="customer:"]').tap()
+    const search = page.getByPlaceholder("Search in customer")
+    await search.fill("*00*")
+    await search.press("Enter")
+    const first = page.locator(`[data-key="${keys[0]}"]`)
+    await expect(first).toBeVisible()
+    mockLog.commands.length = 0
+    await page.reload()
+    await expect(first).toBeVisible()
+    expect(
+      mockLog.commands
+        .filter((cmd) => cmd.includes("MATCH"))
+        .map((cmd) => cmd[cmd.indexOf("MATCH") + 1])
+    ).toEqual(["customer:*00*"])
+  })
+
+  test("disabling folders preserves the scope of a restored search", async ({ page, mockLog }) => {
+    test.slow()
+    await page.goto("/tests/mobile/index.html?persist")
+    await page.locator('[data-folder="customer:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("000")
+    await search.press("Enter")
+    await expect(page.locator("[data-key]")).toHaveCount(1)
+    mockLog.commands.length = 0
+    await page.goto("/tests/mobile/index.html?persist&disableFolders")
+    await expect(search).toHaveValue("customer:000")
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
+    expect(mockLog.commands.filter(([name]) => name === "SCAN")).toEqual([
+      ["SCAN", "0", "MATCH", "customer:000*", "COUNT", "100", "WITHTYPE"],
+    ])
+  })
+
+  test("flat fallback preserves an escaped folder search", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.locator('[data-folder="cache[1]:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("item")
+    await page.route(
+      "https://mobile-test.invalid/pipeline",
+      (route) => route.fulfill({ json: [{ error: "ERR syntax error" }] }),
+      { times: 1 }
+    )
+    await search.press("Enter")
+    await expect(search).toHaveValue("cache[1]:item")
+    await expect(page.locator('[data-key="cache[1]:item"]')).toBeVisible()
+    expect(mockLog.commands.at(-1)).toContain(String.raw`cache\[1\]:item*`)
+    expect(mockLog.commands.at(-1)).not.toContain("DELIMITER")
+    await search.fill("customer:000")
+    await search.press("Enter")
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
+  })
+
+  test("a failed folder scan offers retry instead of an empty folder", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    const folder = page.locator('[data-folder="customer:"]')
+    await expect(folder).toBeVisible()
+    await page.route(
+      "https://mobile-test.invalid/pipeline",
+      (route) => route.fulfill({ json: [{ error: "NOPERM this user has no permissions" }] }),
+      { times: 1 }
+    )
+    await folder.tap()
+    const retry = page.getByRole("button", { name: "Retry", exact: true })
+    await expect(retry).toBeVisible()
+    await expect(page.getByText("This folder is empty")).not.toBeAttached()
+    await retry.tap()
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
+  })
+
+  test("history replays literal folder names from the root", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.locator('[data-folder="cache[1]:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("item")
+    await search.press("Enter")
+    await page.getByRole("button", { name: "Top level" }).tap()
+    await search.tap()
+    await page.getByText("cache[1]:item", { exact: true }).tap()
+    await expect(page.locator('[data-key="cache[1]:item"]')).toBeVisible()
+    expect(mockLog.commands.at(-1)).toContain(String.raw`cache\[1\]:item*`)
+  })
+
+  test("a later page of folders appears below already loaded keys", async ({ page }) => {
+    await page.route("https://mobile-test.invalid/**", async (route) => {
+      const [cmd] = route.request().postDataJSON()
+      const result =
+        cmd[1] === "0"
+          ? ["1", keys.flatMap((key) => [key, "string", "1"])]
+          : ["0", ["z:", "folder", "2"]]
+      await route.fulfill({ json: [{ result: encode(result) }] })
+    })
+    await page.goto("/tests/mobile/index.html")
+    await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
+    const last = page.locator("[data-key], [data-folder]").last()
+    await expect(last).toHaveAttribute("data-folder", "z:")
+  })
+
+  test("bulk actions cannot include a selection hidden by a folder change", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await page.locator('[data-folder="customer:"]').click()
+    await page.locator(`[data-key="${keys[0]}"]`).click()
+    await page.getByRole("button", { name: "Top level" }).click()
+    await page.locator('[data-folder="session:"]').click()
+    const row = page.locator(`[data-key="${longKey}"]`)
+    await row.click({ modifiers: ["Control"] })
+    await row.click({ button: "right" })
+    await expect(page.getByRole("menuitem", { name: "Delete key", exact: true })).toBeVisible()
+  })
 })
 
 test.describe("search", () => {

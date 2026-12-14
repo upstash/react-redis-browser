@@ -6,6 +6,7 @@ import { queryClient } from "@/lib/clients"
 import { parseSchemaFromEditorValue } from "../components/search/schema-parser"
 import { FETCH_SEARCH_INDEX_QUERY_KEY } from "./use-fetch-search-index"
 import { FETCH_SEARCH_INDEXES_QUERY_KEY } from "./use-fetch-search-indexes"
+import { invalidateKeyListings } from "./use-keys"
 
 export const useCreateSearchIndexSchema = () => {
   const { redisNoPipeline: redis } = useRedis()
@@ -54,6 +55,7 @@ export const useCreateSearchIndexSchema = () => {
       queryClient.invalidateQueries({
         queryKey: [FETCH_SEARCH_INDEXES_QUERY_KEY],
       })
+      void invalidateKeyListings()
     },
   })
 }
