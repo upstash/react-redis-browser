@@ -71,7 +71,13 @@ export function Sidebar() {
           // Infinite scroll already has a loader at the bottom
           <InfiniteScroll
             // Reset the viewport and range anchor even if the new list is already cached.
-            key={JSON.stringify([folderView.enabled, folderView.folder, search.key, search.type])}
+            key={JSON.stringify([
+              folderView.enabled,
+              folderView.folder,
+              folderView.delimiter,
+              search.key,
+              search.type,
+            ])}
             query={query}
             // Pause runaway auto-fetching when a sparse type filter stops matching;
             // the user resumes via the "keep scanning" slot.

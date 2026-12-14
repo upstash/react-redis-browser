@@ -382,9 +382,8 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
     },
     select: (data) => data,
     getNextPageParam: ({ cursor }) => cursor,
-    refetchOnMount: false,
-    // Going back to a folder reuses its pages instead of scanning them all again.
-    // Refresh and key changes invalidate the list, which still refetches.
+    // A new tab can reuse fresh pages, but must refresh folders invalidated while inactive.
+    refetchOnMount: Boolean(folderQuery),
     staleTime: getKeysStaleTime(folderQuery),
   })
 

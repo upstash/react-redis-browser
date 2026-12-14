@@ -49,6 +49,7 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
   await page.addInitScript(() => {
     ;(window as any).__PLAYWRIGHT__ = true
   })
+  const createdKeys = new Set<string>()
   await page.route("**/*", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -71,6 +72,7 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
           const type = typeIndex < 0 ? undefined : command[typeIndex + 1]
           const matching = [
             ...keys,
+            ...createdKeys,
             hashKey,
             longKey,
             "",
@@ -126,7 +128,11 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
         case "MEMORY": {
           return 128
         }
+        case "EXISTS": {
+          return createdKeys.has(key) ? 1 : 0
+        }
         case "SET": {
+          createdKeys.add(key)
           return "OK"
         }
         default: {
@@ -407,6 +413,22 @@ test.describe("folders", () => {
     await expect(page.locator(`[data-key="${keys[0]}"]`)).not.toBeAttached()
   })
 
+  test("a new tab refreshes a cached folder after a key is added", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 800 })
+    const folder = page.locator('[data-folder="customer:"]')
+    await folder.click()
+    await expect(page.locator(`[data-key="${keys[0]}"]`)).toBeVisible()
+    await page.getByRole("button", { name: "Top level" }).click()
+    await page.getByTestId("add-key-button").click()
+    const input = page.getByPlaceholder("mykey")
+    await input.fill("customer:new")
+    await input.press("Enter")
+    await expect(page.getByRole("dialog")).not.toBeAttached()
+    await folder.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Open in new tab" }).click()
+    await expect(page.locator('[data-key="customer:new"]')).toBeAttached()
+  })
+
   test("opening a cached folder clears an unsubmitted search and resets scroll", async ({
     page,
   }) => {
@@ -425,7 +447,21 @@ test.describe("folders", () => {
     await page.getByPlaceholder("Search in customer").fill("draft")
     await page.getByRole("button", { name: "Top level" }).tap()
     await expect(page.getByPlaceholder("Search", { exact: true })).toHaveValue("")
-    await expect(page.locator('[data-folder="customer:"]')).toBeInViewport()
+    const first = page.locator('[data-folder="customer:"]')
+    await expect(first).toBeInViewport()
+
+    const changeDelimiter = async (value: string) => {
+      await page.getByRole("button", { name: "View options" }).tap()
+      const input = page.getByLabel("Folder delimiter")
+      await input.fill(value)
+      await input.press("Enter")
+      await expect(page.getByRole("button", { name: `${value} Top level` })).toBeVisible()
+    }
+    await changeDelimiter("/")
+    await page.locator("[data-folder]").last().scrollIntoViewIfNeeded()
+    expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await changeDelimiter(":")
+    await expect(first).toBeInViewport()
   })
 
   test("long-press opens folder actions without a native contextmenu event", async ({ page }) => {
