@@ -80,6 +80,31 @@ describe("folders", () => {
     })
   })
 
+  test("switching views keeps open and closed searches scoped to the same keys", () => {
+    const {
+      store,
+      ids: [a, b],
+    } = setup()
+    const state = store.getState()
+    state.setFolder(a, "customer:")
+    state.setSearch(a, { key: "000*", type: "string" })
+    state.setFolder(b, String.raw`logs\Error:`)
+    state.removeTab(b)
+    state.setKeyListView("flat")
+    expect(store.getState().tabs[0][1]).toMatchObject({
+      folder: "",
+      search: { key: "customer:000*", type: "string" },
+    })
+    state.reopenClosedTab()
+    expect(store.getState().tabs.at(-1)?.[1]).toMatchObject({
+      folder: "",
+      search: { key: String.raw`logs[\\]Error:*` },
+    })
+    state.setSearchKey(a, "order:123*")
+    state.setKeyListView("folders")
+    expect(store.getState().tabs[0][1]).toMatchObject({ folder: "", search: { key: "order:123*" } })
+  })
+
   test("changing the delimiter in flat mode preserves the global search", () => {
     const {
       store,

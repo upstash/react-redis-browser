@@ -62,7 +62,7 @@ export const useTab = () => {
       setSelectedKey: (key: string | undefined) => setSelectedKey(tabId, key),
       setSelectedKeys: (keys: string[]) => setSelectedKeys(tabId, keys),
       setSelectedListItem: (item: SelectedItem | undefined) => setSelectedListItem(tabId, item),
-      setSearch: (search: SearchFilter) => setSearch(tabId, search),
+      setSearch: (search: SearchFilter, folder?: string) => setSearch(tabId, search, folder),
       setSearchKey: (key: string) => setSearchKey(tabId, key),
       setSearchType: (type: DataType | undefined) => setSearchType(tabId, type),
       setFolder: (folder: string) => setFolder(tabId, folder),

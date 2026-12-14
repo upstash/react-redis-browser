@@ -4,7 +4,7 @@ import { create, useStore, type StateCreator } from "zustand"
 import { persist } from "zustand/middleware"
 
 import type { RedisBrowserStorage } from "./components/databrowser"
-import { DEFAULT_FOLDER_DELIMITER } from "./lib/folders"
+import { DEFAULT_FOLDER_DELIMITER, getFlatFolderMatch } from "./lib/folders"
 import type { DataType } from "./types"
 
 // Re-export for backward compatibility
@@ -207,7 +207,7 @@ type DatabrowserStore = {
   setSelectedListItem: (tabId: TabId, item?: { key: string; isNew?: boolean }) => void
   deselectKeys: (keys: string[]) => void
 
-  setSearch: (tabId: TabId, search: SearchFilter) => void
+  setSearch: (tabId: TabId, search: SearchFilter, folder?: string) => void
   setSearchKey: (tabId: TabId, key: string) => void
   setSearchType: (tabId: TabId, type: DataType | undefined) => void
   setFolder: (tabId: TabId, folder: string) => void
@@ -267,6 +267,17 @@ const resetFolder = (tab: TabData, view: KeyListView): TabData =>
           view === "flat" || tab.search.type === "search" ? tab.search : { ...tab.search, key: "" },
       }
     : tab
+
+// A view switch applies to every tab, including searches restored with Undo close.
+const flattenFolder = (tab: TabData): TabData => {
+  if (!tab.folder) return tab
+  if (tab.search.type === "search") return { ...tab, folder: "" }
+  return {
+    ...tab,
+    folder: "",
+    search: { ...tab.search, key: getFlatFolderMatch(tab.folder, tab.search.key) },
+  }
+}
 
 export const storeCreator: StateCreator<DatabrowserStore> = (set, get) => {
   const pushClosedTabs = (tabs: TabData[]) =>
@@ -507,14 +518,14 @@ export const storeCreator: StateCreator<DatabrowserStore> = (set, get) => {
       })
     },
 
-    setSearch: (tabId, search) => {
+    setSearch: (tabId, search, folder) => {
       set((old) => {
         const tabIndex = old.tabs.findIndex(([id]) => id === tabId)
         if (tabIndex === -1) return old
 
         const newTabs = [...old.tabs]
         const [, tabData] = newTabs[tabIndex]
-        newTabs[tabIndex] = [tabId, { ...tabData, search }]
+        newTabs[tabIndex] = [tabId, { ...tabData, search, folder: folder ?? tabData.folder }]
 
         return { ...old, tabs: newTabs }
       })
@@ -685,7 +696,15 @@ export const storeCreator: StateCreator<DatabrowserStore> = (set, get) => {
 
     keyListView: "folders",
     setKeyListView: (view) => {
-      set({ keyListView: view })
+      set((old) => {
+        if (old.keyListView === view) return old
+        if (view === "folders") return { keyListView: view }
+        return {
+          keyListView: view,
+          tabs: old.tabs.map(([id, tab]): [TabId, TabData] => [id, flattenFolder(tab)]),
+          closedTabs: old.closedTabs.map((group) => group.map((tab) => flattenFolder(tab))),
+        }
+      })
     },
 
     folderDelimiter: DEFAULT_FOLDER_DELIMITER,

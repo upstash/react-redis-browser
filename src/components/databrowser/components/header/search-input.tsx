@@ -3,7 +3,7 @@ import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
 import { IconSearch, IconX } from "@tabler/icons-react"
 
-import { escapeGlob, getFolderCrumbs } from "@/lib/folders"
+import { escapeFlatPrefix, getFolderCrumbs } from "@/lib/folders"
 import { fromKeySearchPattern, toKeySearchPattern } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -69,7 +69,7 @@ export const SearchInput = () => {
 
   // Inside a folder the search is relative to it; the bar above the list shows the path
   const prefix = folderView.enabled ? folderView.folder : ""
-  const historyPrefix = escapeGlob(prefix)
+  const historyPrefix = escapeFlatPrefix(prefix)
   const folderName = prefix
     ? getFolderCrumbs(prefix, folderView.delimiter).at(-1)?.name || "(empty)"
     : undefined

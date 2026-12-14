@@ -50,6 +50,7 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
     ;(window as any).__PLAYWRIGHT__ = true
   })
   const createdKeys = new Set<string>()
+  const indexes = new Set(searchMode ? ["idx_customers"] : [])
   await page.route("**/*", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -73,6 +74,7 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
           const matching = [
             ...keys,
             ...createdKeys,
+            ...indexes,
             hashKey,
             longKey,
             "",
@@ -88,12 +90,20 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
           return ["0", withType ? matching.flatMap((key) => [key, getType(key)]) : matching]
         }
         case "SEARCH.LISTINDEXES": {
-          return [["name", "idx_customers", "type", "STRING"]]
+          return [...indexes].map((index) => ["name", index, "type", "STRING"])
+        }
+        case "SEARCH.CREATE": {
+          indexes.add(key)
+          return "OK"
+        }
+        case "SEARCH.DROP": {
+          indexes.delete(key)
+          return "OK"
         }
         case "SEARCH.DESCRIBE": {
           return [
             "name",
-            "idx_customers",
+            key,
             "type",
             "STRING",
             "prefixes",
@@ -105,6 +115,7 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
           ]
         }
         case "SEARCH.QUERY": {
+          if (!indexes.has(key)) throw new RedisError("ERR index not found")
           return [[keys[0], "1", []]]
         }
         case "HSCAN": {
@@ -377,6 +388,52 @@ test("a server without folders gets the flat list from one folder scan that does
   await expect(page.getByRole("button", { name: "View options" })).not.toBeAttached()
 })
 
+test.describe("index changes with cached folders", () => {
+  test.use({ folders: true, searchMode: true })
+
+  test("a search-only embed does not scan keys before selecting an index", async ({
+    page,
+    mockLog,
+  }) => {
+    await page.goto("/tests/mobile/index.html?searchOnly")
+    await expect(page.getByRole("button", { name: "customer:000 1.00" })).toBeVisible()
+    expect(mockLog.commands.some(([name]) => name === "SCAN")).toBe(false)
+  })
+
+  test("creating an index refreshes a cached key listing", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html?search")
+    const search = page.getByRole("button", { name: "Search", exact: true })
+    const keysTab = page.getByRole("button", { name: "Keys", exact: true })
+    const selector = page.locator(".browser-index-selector button", { hasText: "idx_customers" })
+    await search.tap()
+    await expect(selector).toBeVisible()
+    await keysTab.tap()
+    await expect(page.locator('[data-key="idx_customers"]')).toBeVisible()
+    await search.tap()
+    await selector.tap()
+    await page.getByText("Create a new Index", { exact: true }).tap()
+    await page.getByLabel("Index Key", { exact: true }).fill("idx_orders")
+    await page.getByPlaceholder("user:, post:").fill("order:")
+    await page.getByRole("button", { name: "Create", exact: true }).tap()
+    await expect(page.getByLabel("Index Key", { exact: true })).not.toBeVisible()
+    await keysTab.tap()
+    await expect(page.locator('[data-key="idx_orders"]')).toBeVisible()
+  })
+
+  test("dropping an index does not query it again", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html?search")
+    await page.getByRole("button", { name: "Search", exact: true }).tap()
+    await expect(page.getByRole("button", { name: "customer:000 1.00" })).toBeVisible()
+    await page.getByRole("button", { name: "Index actions" }).tap()
+    await page.getByRole("menuitem", { name: "Delete Index..." }).tap()
+    mockLog.commands.length = 0
+    await page.getByRole("button", { name: "Yes, Delete" }).tap()
+    await expect(page.getByRole("button", { name: "Select an index" })).toBeVisible()
+    expect(mockLog.commands).toContainEqual(["SEARCH.DROP", "idx_customers"])
+    expect(mockLog.commands.some(([name]) => name === "SEARCH.QUERY")).toBe(false)
+  })
+})
+
 test.describe("folders", () => {
   test.use({ folders: true })
 
@@ -493,6 +550,60 @@ test.describe("folders", () => {
         .filter((cmd) => cmd.includes("MATCH"))
         .map((cmd) => cmd[cmd.indexOf("MATCH") + 1])
     ).toEqual(["customer:*00*"])
+  })
+
+  test("disabling folders preserves the scope of a restored search", async ({ page, mockLog }) => {
+    test.slow()
+    await page.goto("/tests/mobile/index.html?persist")
+    await page.locator('[data-folder="customer:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("000")
+    await search.press("Enter")
+    await expect(page.locator("[data-key]")).toHaveCount(1)
+    mockLog.commands.length = 0
+    await page.goto("/tests/mobile/index.html?persist&disableFolders")
+    await expect(search).toHaveValue("customer:000")
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
+    expect(mockLog.commands.filter(([name]) => name === "SCAN")).toEqual([
+      ["SCAN", "0", "MATCH", "customer:000*", "COUNT", "100", "WITHTYPE"],
+    ])
+  })
+
+  test("flat fallback preserves an escaped folder search", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html")
+    await page.locator('[data-folder="cache[1]:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("item")
+    await page.route(
+      "https://mobile-test.invalid/pipeline",
+      (route) => route.fulfill({ json: [{ error: "ERR syntax error" }] }),
+      { times: 1 }
+    )
+    await search.press("Enter")
+    await expect(search).toHaveValue("cache[1]:item")
+    await expect(page.locator('[data-key="cache[1]:item"]')).toBeVisible()
+    expect(mockLog.commands.at(-1)).toContain(String.raw`cache\[1\]:item*`)
+    expect(mockLog.commands.at(-1)).not.toContain("DELIMITER")
+    await search.fill("customer:000")
+    await search.press("Enter")
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
+  })
+
+  test("a failed folder scan offers retry instead of an empty folder", async ({ page }) => {
+    await page.goto("/tests/mobile/index.html")
+    const folder = page.locator('[data-folder="customer:"]')
+    await expect(folder).toBeVisible()
+    await page.route(
+      "https://mobile-test.invalid/pipeline",
+      (route) => route.fulfill({ json: [{ error: "NOPERM this user has no permissions" }] }),
+      { times: 1 }
+    )
+    await folder.tap()
+    const retry = page.getByRole("button", { name: "Retry", exact: true })
+    await expect(retry).toBeVisible()
+    await expect(page.getByText("This folder is empty")).not.toBeAttached()
+    await retry.tap()
+    await expect(page.locator('[data-key="customer:000"]')).toBeVisible()
   })
 
   test("history replays literal folder names from the root", async ({ page, mockLog }) => {

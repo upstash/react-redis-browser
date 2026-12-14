@@ -25,6 +25,14 @@ export const escapeGlob = (value: string) => value.replaceAll(/[*?[\\\]]/g, Stri
 export const getFolderMatch = (folder: string, query: string) =>
   `${escapeGlob(folder)}${query || "*"}`
 
+// Flat scans use the same literal backslash class as toKeySearchPattern, including
+// on older servers. Grouped scans need escaped literals to find the whole prefix.
+export const escapeFlatPrefix = (folder: string) =>
+  escapeGlob(folder).replaceAll(String.raw`\\`, String.raw`[\\]`)
+
+export const getFlatFolderMatch = (folder: string, query: string) =>
+  escapeFlatPrefix(folder) + (query || "*")
+
 /**
  * The server can group after a literal prefix, including escaped characters, but
  * stops at any character class. Even the literal backslash class `[\\]` must use

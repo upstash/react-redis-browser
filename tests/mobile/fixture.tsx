@@ -15,7 +15,8 @@ createRoot(document.querySelector("#root")!).render(
     url="https://mobile-test.invalid"
     token="mock-token"
     storage={storage}
-    tabType={params.has("search") ? "all" : "keys"}
+    tabType={params.has("searchOnly") ? "search" : params.has("search") ? "all" : "keys"}
+    disableFolders={params.has("disableFolders")}
     disableTelemetry
   />
 )

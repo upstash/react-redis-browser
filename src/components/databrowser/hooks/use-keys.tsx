@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type PropsWithChildren } from "react"
+import { createContext, useContext, useEffect, useMemo, type PropsWithChildren } from "react"
 import { useRedis } from "@/redis-context"
 import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
@@ -8,6 +8,7 @@ import { useInfiniteQuery, useQuery, type UseInfiniteQueryResult } from "@tansta
 import { queryClient } from "@/lib/clients"
 import {
   execFolderScan,
+  getFlatFolderMatch,
   getFolderMatch,
   getFolderQuery,
   getKeysStaleTime,
@@ -48,6 +49,14 @@ const KeysContext = createContext<
 
 export const FETCH_KEYS_QUERY_KEY = "use-fetch-keys"
 export const FOLDER_SUPPORT_QUERY_KEY = "folder-support"
+
+// Index names appear in key scans and index listings. Value searches share this
+// query prefix, but refetching those on drop would query the deleted index.
+export const invalidateKeyListings = () =>
+  queryClient.invalidateQueries({
+    queryKey: [FETCH_KEYS_QUERY_KEY],
+    predicate: ({ queryKey }) => queryKey[3] !== true,
+  })
 
 // A server without folder support is checked again after this long, since replicas may
 // not all support folders yet during a rollout.
@@ -99,21 +108,18 @@ export const useFolderView = (probe = false) => {
   const { active, search, isValuesSearchSelected, folder } = useTab()
   const { keyListView, folderDelimiter } = useDatabrowserStore()
   const foldersEnabled = useFoldersEnabled()
-  // Search indexes and value search results have no folders
-  const wantsFolders =
-    foldersEnabled &&
-    keyListView === "folders" &&
-    !isValuesSearchSelected &&
-    search.type !== "search"
-  const folderSupport = useFolderSupport({
+  // A saved folder still scopes the search when the embed disables grouping.
+  const listsKeys = !isValuesSearchSelected && search.type !== "search"
+  const wantsFolders = keyListView === "folders" && listsKeys
+  const serverSupport = useFolderSupport({
     scansFolders: wantsFolders && isPrefixSearch(search.key),
-    // Turned off folders never probe the server
-    active: probe && active && foldersEnabled,
+    active: probe && active && foldersEnabled && listsKeys,
   })
+  const folderSupport = foldersEnabled ? serverSupport : false
   return {
     wantsFolders,
     enabled: wantsFolders && (folderSupport === true || (folder !== "" && folderSupport !== false)),
-    supported: foldersEnabled ? folderSupport : false,
+    supported: folderSupport,
     folder,
     delimiter: folderDelimiter,
   }
@@ -133,7 +139,7 @@ const MAX_SCANS_PER_FETCH = 20
 type ScanResult = { cursor: string; keys: KeyListEntry[]; folderSupport?: boolean }
 
 export const KeysProvider = ({ children }: PropsWithChildren) => {
-  const { active, search, valuesSearch, isValuesSearchSelected } = useTab()
+  const { active, search: tabSearch, setSearch, valuesSearch, isValuesSearchSelected } = useTab()
   const { data: searchIndexDetails, isLoading: isIndexDetailsLoading } = useFetchSearchIndex(
     valuesSearch.index,
     { enabled: isValuesSearchSelected }
@@ -148,6 +154,17 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
     (isValuesSearchSelected ? Boolean(valuesSearch.index) && Boolean(searchIndexDetails) : true)
 
   const folderView = useFolderView(true)
+  // If grouping is unavailable, make the relative filter a regular flat search.
+  // Use it for the first flat scan and its cache key, even before the tab updates.
+  const flatten =
+    folderView.wantsFolders && folderView.supported === false && folderView.folder !== ""
+  const search = flatten
+    ? { ...tabSearch, key: getFlatFolderMatch(folderView.folder, tabSearch.key) }
+    : tabSearch
+  useEffect(() => {
+    if (flatten) setSearch(search, "")
+  }, [flatten, search, setSearch])
+
   const folderQuery = getFolderQuery({
     wantsFolders: folderView.wantsFolders,
     supported: folderView.supported,

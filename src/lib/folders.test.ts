@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 
 import {
   collapseCrumbs,
+  escapeFlatPrefix,
   escapeGlob,
   execFolderScan,
   FOLDER_KEYS_STALE_TIME_MS,
@@ -65,6 +66,11 @@ describe("getFolderMatch", () => {
     expect(getFolderMatch("user:", "1*")).toBe("user:1*")
     expect(getFolderMatch("user:", "")).toBe("user:*")
     expect(getFolderMatch("", "")).toBe("*")
+  })
+
+  test("flat history prefixes round-trip literal backslashes", () => {
+    const prefix = String.raw`logs\Error:`
+    expect(escapeFlatPrefix(prefix) + "item*").toBe(toKeySearchPattern(prefix + "item"))
   })
 
   test("escapes glob characters in folder names", () => {

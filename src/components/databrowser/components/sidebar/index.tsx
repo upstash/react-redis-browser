@@ -3,6 +3,7 @@ import { useTab } from "@/tab-provider"
 
 import { getParentFolder } from "@/lib/folders"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
 import { InfiniteScroll } from "../../../common/infinite-scroll"
 import { useKeys } from "../../hooks/use-keys"
@@ -92,6 +93,13 @@ export function Sidebar() {
           >
             <KeysList />
           </InfiniteScroll>
+        ) : query.isError ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 rounded-md border bg-white">
+            <p className="text-sm text-zinc-500">Could not load results.</p>
+            <Button disabled={query.isFetching} onClick={() => query.refetch()}>
+              Retry
+            </Button>
+          </div>
         ) : query.hasNextPage ? (
           // No matches yet, but keyspace remains (e.g. sparse type filter).
           <ScanEmpty />
