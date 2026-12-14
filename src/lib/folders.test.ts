@@ -18,6 +18,7 @@ import {
   parseFolderCount,
   parseFolderScan,
 } from "./folders"
+import { toKeySearchPattern } from "./utils"
 
 describe("parseFolderScan", () => {
   test("parses key, type and count triples", () => {
@@ -93,7 +94,11 @@ describe("isPrefixSearch", () => {
     expect(isPrefixSearch(String.raw`a\]*`)).toBe(true)
     expect(isPrefixSearch(String.raw`a\[b*`)).toBe(true)
     expect(isPrefixSearch(String.raw`a\?b*`)).toBe(true)
-    expect(isPrefixSearch(String.raw`a[\\]b*`)).toBe(true)
+    expect(isPrefixSearch(String.raw`a\*b*`)).toBe(true)
+  })
+
+  test("scans through delimiters after a literal backslash", () => {
+    expect(isPrefixSearch(toKeySearchPattern(String.raw`logs\Error:item`))).toBe(false)
   })
 
   test("rejects other globs", () => {
@@ -118,8 +123,14 @@ describe("getFolderQuery", () => {
     expect(getFolderQuery({ ...base, supported: false, search: "" })).toBeUndefined()
   })
 
-  test("a glob search waits until support is known", () => {
-    expect(getFolderQuery({ ...base, supported: undefined, search: "*a*" })).toBeUndefined()
+  test("a restored glob is scoped even before support is known", () => {
+    expect(getFolderQuery({ ...base, supported: undefined, search: "*a*" })).toEqual({
+      folder: "user:",
+      delimiter: ":",
+    })
+    expect(
+      getFolderQuery({ ...base, folder: "", supported: undefined, search: "*a*" })
+    ).toBeUndefined()
     expect(getFolderQuery({ ...base, supported: false, search: "*a*" })).toBeUndefined()
     expect(getFolderQuery({ ...base, supported: true, search: "*a*" })).toBeDefined()
   })
@@ -139,12 +150,12 @@ describe("getKeysStaleTime", () => {
 })
 
 describe("formatFolderCount", () => {
-  test("shows lower bounds with a plus and large counts as 99+", () => {
+  test("distinguishes exact counts from server lower bounds", () => {
     expect(formatFolderCount({ n: 2, atLeast: false })).toBe("2")
     expect(formatFolderCount({ n: 7, atLeast: true })).toBe("7+")
     expect(formatFolderCount({ n: 99, atLeast: false })).toBe("99")
-    expect(formatFolderCount({ n: 100, atLeast: false })).toBe("99+")
-    expect(formatFolderCount({ n: 100, atLeast: true })).toBe("99+")
+    expect(formatFolderCount({ n: 10, atLeast: false })).toBe("10")
+    expect(formatFolderCount({ n: 10, atLeast: true })).toBe("10+")
   })
 })
 
@@ -313,7 +324,7 @@ describe("getEntryLabel", () => {
     })
   })
 
-  test("splits the collapsed path of a single key folder", () => {
+  test("splits the relative path of a nested glob result", () => {
     expect(
       getEntryLabel({ kind: "key", key: "order:1:items", type: "string" }, "order:", ":")
     ).toEqual({ path: "1:", name: "items" })

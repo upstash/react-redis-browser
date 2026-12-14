@@ -1,12 +1,7 @@
 import type { DataType } from "@/types"
 import { errors, type Redis, type Requester, type UpstashResponse } from "@upstash/redis"
 
-import { fromKeySearchPattern } from "@/lib/utils"
-
 export const DEFAULT_FOLDER_DELIMITER = ":"
-
-// SCAN ... WITHCOUNT stops counting a folder at this many keys.
-export const FOLDER_COUNT_LIMIT = 100
 
 export type FolderCount = {
   n: number
@@ -31,14 +26,12 @@ export const getFolderMatch = (folder: string, query: string) =>
   `${escapeGlob(folder)}${query || "*"}`
 
 /**
- * Whether a search box pattern only narrows the open folder by a prefix, like "ses*" or
- * escaped plain text like "a\[b*". Other globs can match keys deep inside folders whose own
- * names do not match.
+ * The server can group after a literal prefix, including escaped characters, but
+ * stops at any character class. Even the literal backslash class `[\\]` must use
+ * a flat scan or a delimiter after it can hide matching keys.
  */
 export const isPrefixSearch = (query: string) =>
-  query === "" ||
-  (query.endsWith("*") &&
-    (!/[*?[\\]/.test(query.slice(0, -1)) || fromKeySearchPattern(query) !== query))
+  query === "" || /^(?:[^*?[\\]|\\.)*\*$/s.test(query)
 
 // Folder pages are kept this long, so going back to a folder does not scan it again
 export const FOLDER_KEYS_STALE_TIME_MS = 30 * 1000
@@ -46,9 +39,8 @@ export const FOLDER_KEYS_STALE_TIME_MS = 30 * 1000
 /**
  * The key list query for the folder view, or undefined for the flat list.
  *
- * A prefix search finds out about folder support from its own scan, so it starts before
- * support is known. Other searches never send DELIMITER and wait until support is known,
- * to avoid scanning twice on servers without it.
+ * A restored folder always scopes its scan while support is unknown. A glob
+ * at the root needs no grouping or scope, so it can reuse the flat query.
  */
 export const getFolderQuery = ({
   wantsFolders,
@@ -63,8 +55,8 @@ export const getFolderQuery = ({
   delimiter: string
   search: string
 }) => {
-  const usable = isPrefixSearch(search) ? supported !== false : supported === true
-  return wantsFolders && usable ? { folder, delimiter } : undefined
+  if (!wantsFolders || supported === false || (!folder && !isPrefixSearch(search))) return
+  return { folder, delimiter }
 }
 
 /** Only the folder view keeps its pages, the flat list refetches as before. */
@@ -72,7 +64,7 @@ export const getKeysStaleTime = (folderQuery?: object) =>
   folderQuery ? FOLDER_KEYS_STALE_TIME_MS : 0
 
 /**
- * Parses a WITHCOUNT count, which is exact like "5" or a lower bound like "100+".
+ * Parses a WITHCOUNT count, which is exact like "5" or a lower bound like "10+".
  */
 export const parseFolderCount = (value: unknown): FolderCount => {
   const text = String(value).trim()
@@ -138,9 +130,8 @@ export const execFolderScan = async <TResult>(
   return result
 }
 
-/** Formats a folder count for its badge, large counts show as "99+". */
-export const formatFolderCount = ({ n, atLeast }: FolderCount) =>
-  n >= FOLDER_COUNT_LIMIT ? `${FOLDER_COUNT_LIMIT - 1}+` : atLeast ? `${n}+` : String(n)
+/** The server marks lower bounds, including partial counts below its cap. */
+export const formatFolderCount = ({ n, atLeast }: FolderCount) => `${n}${atLeast ? "+" : ""}`
 
 export type FolderCrumb = {
   /** The segment name without the delimiter */
@@ -195,7 +186,7 @@ export const getParentFolder = (folder: string, delimiter: string) =>
 
 /**
  * Splits a list entry into the name shown relative to the open folder. `path` holds
- * any leading segments, for example `1:` in `1:items` for a folder with a single key.
+ * any leading segments, for example `1:` in a glob result like `1:items`.
  */
 export const getEntryLabel = (
   entry: KeyListEntry,

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/context-menu"
 import { toast } from "@/components/ui/use-toast"
 
-import { useDeleteKey } from "../hooks"
+import { useDeleteKey, useKeys } from "../hooks"
 import { DeleteKeyModal } from "./delete-key-modal"
 
 export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
@@ -24,6 +24,7 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
   const { addTab, openKeyInNewTab, setFolder: setFolderGlobal } = useDatabrowserStore()
   const { selectedKeys, isValuesSearchSelected, setFolder } = useTab()
   const tabId = useTabId()
+  const { keys } = useKeys()
 
   return (
     <>
@@ -58,9 +59,11 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
             if (key && key instanceof HTMLElement && key.dataset.key !== undefined) {
               const clickedKey = key.dataset.key
 
-              // If right-clicking on a selected key, keep all selected keys
+              // A view change can hide a selection while its editor stays open. Never
+              // include keys outside the current list in a bulk action.
               if (selectedKeys.includes(clickedKey)) {
-                setContextKeys(selectedKeys)
+                const listed = new Set(keys.map(([name]) => name))
+                setContextKeys(selectedKeys.filter((name) => listed.has(name)))
               } else {
                 // If right-clicking on an unselected key, only set context for context menu
                 setContextKeys([clickedKey])

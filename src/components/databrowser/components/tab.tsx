@@ -23,14 +23,12 @@ import {
 } from "@/components/ui/context-menu"
 import { SimpleTooltip } from "@/components/ui/tooltip"
 
-import { useFoldersEnabled } from "../hooks/use-folders-enabled"
+import { useFolderView } from "../hooks/use-keys"
 import { TabTypeIcon } from "./tab-type-icon"
 
 export const Tab = ({ id, isList }: { id: TabId; isList?: boolean }) => {
-  const { active, search, selectedKey, valuesSearch, pinned, isValuesSearchSelected, folder } =
-    useTab()
+  const { active, search, selectedKey, valuesSearch, pinned, isValuesSearchSelected } = useTab()
   const {
-    keyListView,
     selectTab,
     removeTab,
     forceRemoveTab,
@@ -43,7 +41,7 @@ export const Tab = ({ id, isList }: { id: TabId; isList?: boolean }) => {
     reopenClosedTab,
   } = useDatabrowserStore()
   const rootRef = useDatabrowserRootRef()
-  const foldersEnabled = useFoldersEnabled()
+  const folderView = useFolderView()
 
   const hasPinnedTabs = tabs.some(([, data]) => data.pinned)
 
@@ -62,7 +60,7 @@ export const Tab = ({ id, isList }: { id: TabId; isList?: boolean }) => {
   }
 
   const keyLabel = selectedKey === "" ? "(Empty Key)" : selectedKey
-  const folderLabel = foldersEnabled && keyListView === "folders" ? folder : ""
+  const folderLabel = folderView.enabled ? folderView.folder : ""
   // Show plain-text searches unescaped with their trailing "*", user globs as written.
   // A search in a folder is relative to it.
   const searchText = fromKeySearchPattern(search.key)

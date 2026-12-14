@@ -3,7 +3,7 @@ import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
 import { IconSearch, IconX } from "@tabler/icons-react"
 
-import { getFolderCrumbs } from "@/lib/folders"
+import { escapeGlob, getFolderCrumbs } from "@/lib/folders"
 import { fromKeySearchPattern, toKeySearchPattern } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -69,6 +69,7 @@ export const SearchInput = () => {
 
   // Inside a folder the search is relative to it; the bar above the list shows the path
   const prefix = folderView.enabled ? folderView.folder : ""
+  const historyPrefix = escapeGlob(prefix)
   const folderName = prefix
     ? getFolderCrumbs(prefix, folderView.delimiter).at(-1)?.name || "(empty)"
     : undefined
@@ -77,15 +78,15 @@ export const SearchInput = () => {
   const handleSubmit = (value: string) => {
     const pattern = toKeySearchPattern(value)
     // History keeps the full pattern, so it only comes up again in the same folder
-    if (pattern) addSearchHistory(prefix + pattern)
+    if (pattern) addSearchHistory(historyPrefix + pattern)
     setSearchKey(pattern)
     setState(value)
   }
 
   const filteredHistory = dedupeSearchHistory(
     searchHistory
-      .filter((item) => item.startsWith(prefix))
-      .map((item) => item.slice(prefix.length))
+      .filter((item) => item.startsWith(historyPrefix))
+      .map((item) => item.slice(historyPrefix.length))
       .filter((item) => item.trim() !== "" && item.trim() !== "*")
       // Show stored patterns as the text that produces them
       .map((item) => fromKeySearchPattern(item))

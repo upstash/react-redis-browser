@@ -55,3 +55,48 @@ describe("removeTab", () => {
     expect(store.getState().selectedTab).toBe(p)
   })
 })
+
+describe("folders", () => {
+  test("navigation clears the old selection and relative pattern but keeps the type", () => {
+    const {
+      store,
+      ids: [id],
+    } = setup()
+    const state = store.getState()
+    state.setSelectedKeys(id, ["one", "two"])
+    state.setSelectedListItem(id, { key: "field" })
+    state.setSearch(id, { key: "u*", type: "hash" })
+    state.setFolder(id, "user:")
+    const tab = store.getState().tabs[0][1]
+    expect(tab.selectedKeys).toEqual([])
+    expect(tab.selectedListItem).toBeUndefined()
+    expect(tab.search).toEqual({ key: "", type: "hash" })
+    state.setSearchKey(id, "item*")
+    state.openKeyInNewTab(id, "user:item1")
+    expect(store.getState().tabs.at(-1)?.[1]).toMatchObject({
+      folder: "user:",
+      search: { key: "item*", type: "hash" },
+      selectedKeys: ["user:item1"],
+    })
+  })
+
+  test("changing the delimiter resets closed folders too, without clearing root searches", () => {
+    const {
+      store,
+      ids: [a, b, c],
+    } = setup()
+    const state = store.getState()
+    state.setFolder(a, "user:1:")
+    state.setSearchKey(a, "item*")
+    state.removeTab(a)
+    state.setFolder(b, "order:")
+    state.setSearchKey(c, "keep*")
+    state.setFolderDelimiter("/")
+    state.reopenClosedTab()
+    expect(store.getState().tabs.map(([, tab]) => [tab.folder ?? "", tab.search.key])).toEqual([
+      ["", ""],
+      ["", "keep*"],
+      ["", ""],
+    ])
+  })
+})

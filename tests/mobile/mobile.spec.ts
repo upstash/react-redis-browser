@@ -29,7 +29,7 @@ class RedisError extends Error {}
 
 /**
  * Lists `matching` like `SCAN ... DELIMITER d WITHCOUNT`: keys below `prefix` with another
- * delimiter are grouped into folders, and a folder with a single key shows as that key.
+ * delimiter are grouped into folders, including folders containing a single key.
  */
 const scanFolders = (matching: string[], prefix: string, delimiter: string) => {
   const groups = new Map<string, string[]>()
@@ -39,9 +39,9 @@ const scanFolders = (matching: string[], prefix: string, delimiter: string) => {
     groups.set(name, [...(groups.get(name) ?? []), key])
   }
   return [...groups].flatMap(([name, inside]) =>
-    inside.length === 1
-      ? [inside[0], getType(inside[0]), "1"]
-      : [name, "folder", inside.length >= 100 ? "100+" : String(inside.length)]
+    inside[0].includes(delimiter, prefix.length)
+      ? [name, "folder", inside.length > 10 ? "10+" : String(inside.length)]
+      : [name, getType(name), "1"]
   )
 }
 
@@ -61,8 +61,19 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
       switch (name.toUpperCase()) {
         case "SCAN": {
           const matchIndex = command.indexOf("MATCH")
-          const prefix = matchIndex >= 0 ? String(command[matchIndex + 1]).replaceAll("*", "") : ""
-          const matching = [...keys, hashKey, longKey, ""].filter((key) => key.startsWith(prefix))
+          const prefix =
+            matchIndex >= 0
+              ? String(command[matchIndex + 1])
+                  .replaceAll("*", "")
+                  .replaceAll(/\\(.)/g, "$1")
+              : ""
+          const matching = [
+            ...keys,
+            hashKey,
+            longKey,
+            "",
+            ...(folders ? ["cache[1]:item"] : []),
+          ].filter((key) => key.startsWith(prefix))
           const delimiterIndex = command.indexOf("DELIMITER")
           if (delimiterIndex >= 0) {
             // Servers without folder support reject DELIMITER
@@ -364,10 +375,10 @@ test.describe("folders", () => {
 
   test("folders open on touch and show the keys inside", async ({ page }) => {
     const folder = page.locator('[data-folder="customer:"]')
-    await expect(folder).toContainText("99+")
+    await expect(folder).toContainText("10+")
     await expect(page.getByRole("button", { name: "View options" })).toBeVisible()
-    // A folder with a single key shows as the key
-    await expect(page.locator(`[data-key="${longKey}"]`)).toBeVisible()
+    await expect(page.locator('[data-folder="session:"]')).toContainText("1")
+    await expect(page.locator(`[data-key="${longKey}"]`)).not.toBeAttached()
     const row = page.locator(`[data-key="${keys[0]}"]`)
     await expect(row).not.toBeAttached()
     await folder.tap()
@@ -380,6 +391,63 @@ test.describe("folders", () => {
     await page.getByRole("button", { name: "Top level" }).tap()
     await expect(folder).toBeVisible()
     await expect(row).not.toBeAttached()
+  })
+
+  test("a saved folder search keeps its scope from the first scan", async ({ page, mockLog }) => {
+    await page.goto("/tests/mobile/index.html?persist")
+    await page.locator('[data-folder="customer:"]').tap()
+    const search = page.getByPlaceholder("Search in customer")
+    await search.fill("*00*")
+    await search.press("Enter")
+    const first = page.locator(`[data-key="${keys[0]}"]`)
+    await expect(first).toBeVisible()
+    mockLog.commands.length = 0
+    await page.reload()
+    await expect(first).toBeVisible()
+    expect(
+      mockLog.commands
+        .filter((cmd) => cmd.includes("MATCH"))
+        .map((cmd) => cmd[cmd.indexOf("MATCH") + 1])
+    ).toEqual(["customer:*00*"])
+  })
+
+  test("history replays literal folder names from the root", async ({ page, mockLog }) => {
+    await page.locator('[data-folder="cache[1]:"]').tap()
+    const search = page.getByRole("textbox", { name: /Search/ })
+    await search.fill("item")
+    await search.press("Enter")
+    await page.getByRole("button", { name: "Top level" }).tap()
+    await search.tap()
+    await page.getByText("cache[1]:item", { exact: true }).tap()
+    await expect(page.locator('[data-key="cache[1]:item"]')).toBeVisible()
+    expect(mockLog.commands.at(-1)).toContain(String.raw`cache\[1\]:item*`)
+  })
+
+  test("a later page of folders appears below already loaded keys", async ({ page }) => {
+    await page.route("https://mobile-test.invalid/**", async (route) => {
+      const [cmd] = route.request().postDataJSON()
+      const result =
+        cmd[1] === "0"
+          ? ["1", keys.flatMap((key) => [key, "string", "1"])]
+          : ["0", ["z:", "folder", "2"]]
+      await route.fulfill({ json: [{ result: encode(result) }] })
+    })
+    await page.reload()
+    await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
+    const last = page.locator("[data-key], [data-folder]").last()
+    await expect(last).toHaveAttribute("data-folder", "z:")
+  })
+
+  test("bulk actions cannot include a selection hidden by a folder change", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await page.locator('[data-folder="customer:"]').click()
+    await page.locator(`[data-key="${keys[0]}"]`).click()
+    await page.getByRole("button", { name: "Top level" }).click()
+    await page.locator('[data-folder="session:"]').click()
+    const row = page.locator(`[data-key="${longKey}"]`)
+    await row.click({ modifiers: ["Control"] })
+    await row.click({ button: "right" })
+    await expect(page.getByRole("menuitem", { name: "Delete key", exact: true })).toBeVisible()
   })
 })
 

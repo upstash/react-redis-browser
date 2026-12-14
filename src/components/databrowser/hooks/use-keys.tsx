@@ -94,6 +94,31 @@ export const useFolderSupport = ({
   return data
 }
 
+// Tabs observe the same scope as the list. Only the active list may start a support check.
+export const useFolderView = (probe = false) => {
+  const { active, search, isValuesSearchSelected, folder } = useTab()
+  const { keyListView, folderDelimiter } = useDatabrowserStore()
+  const foldersEnabled = useFoldersEnabled()
+  // Search indexes and value search results have no folders
+  const wantsFolders =
+    foldersEnabled &&
+    keyListView === "folders" &&
+    !isValuesSearchSelected &&
+    search.type !== "search"
+  const folderSupport = useFolderSupport({
+    scansFolders: wantsFolders && isPrefixSearch(search.key),
+    // Turned off folders never probe the server
+    active: probe && active && foldersEnabled,
+  })
+  return {
+    wantsFolders,
+    enabled: wantsFolders && (folderSupport === true || (folder !== "" && folderSupport !== false)),
+    supported: foldersEnabled ? folderSupport : false,
+    folder,
+    delimiter: folderDelimiter,
+  }
+}
+
 // Upstash REST caps SCAN at ~1000 examined/returned keys per call regardless of
 // COUNT (measured), so escalating past 1000 is pointless. We still ramp up from a
 // small count for a snappy first response, then sit at the 1000 ceiling.
@@ -108,9 +133,7 @@ const MAX_SCANS_PER_FETCH = 20
 type ScanResult = { cursor: string; keys: KeyListEntry[] }
 
 export const KeysProvider = ({ children }: PropsWithChildren) => {
-  const { active, search, valuesSearch, isValuesSearchSelected, folder } = useTab()
-  const { keyListView, folderDelimiter } = useDatabrowserStore()
-  const foldersEnabled = useFoldersEnabled()
+  const { active, search, valuesSearch, isValuesSearchSelected } = useTab()
   const { data: searchIndexDetails, isLoading: isIndexDetailsLoading } = useFetchSearchIndex(
     valuesSearch.index,
     { enabled: isValuesSearchSelected }
@@ -124,30 +147,12 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
     active &&
     (isValuesSearchSelected ? Boolean(valuesSearch.index) && Boolean(searchIndexDetails) : true)
 
-  // Search indexes and value search results have no folders
-  const wantsFolders =
-    foldersEnabled &&
-    keyListView === "folders" &&
-    !isValuesSearchSelected &&
-    search.type !== "search"
-  const folderSupport = useFolderSupport({
-    scansFolders: wantsFolders && isPrefixSearch(search.key),
-    // Turned off folders never probe the server
-    active: active && foldersEnabled,
-  })
-  const folderView: FolderView = {
-    enabled: wantsFolders && folderSupport === true,
-    supported: foldersEnabled ? folderSupport : false,
-    folder,
-    delimiter: folderDelimiter,
-  }
-  // Part of the query key. A server without folder support gets the flat list, and the
-  // folder view comes back if a later check finds support.
+  const folderView = useFolderView(true)
   const folderQuery = getFolderQuery({
-    wantsFolders,
-    supported: folderSupport,
-    folder,
-    delimiter: folderDelimiter,
+    wantsFolders: folderView.wantsFolders,
+    supported: folderView.supported,
+    folder: folderView.folder,
+    delimiter: folderView.delimiter,
     search: search.key,
   })
 
@@ -385,8 +390,8 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
 
     // deduplication
     const seen = new Set<string>()
-    const folders: KeyListEntry[] = []
-    const keyEntries: KeyListEntry[] = []
+    // Append later pages in scan order so new folders never appear above the scroll position.
+    const entries: KeyListEntry[] = []
     const keys: RedisKey[] = []
 
     for (const entry of allEntries) {
@@ -394,15 +399,10 @@ export const KeysProvider = ({ children }: PropsWithChildren) => {
       if (seen.has(id)) continue
 
       seen.add(id)
-      if (entry.kind === "folder") {
-        folders.push(entry)
-      } else {
-        keyEntries.push(entry)
-        keys.push([entry.key, entry.type, entry.score])
-      }
+      entries.push(entry)
+      if (entry.kind === "key") keys.push([entry.key, entry.type, entry.score])
     }
-    // Folders go above the keys, each group keeps the scan order
-    return { entries: [...folders, ...keyEntries], keys }
+    return { entries, keys }
   }, [query.data])
 
   const scan = useMemo(() => {
