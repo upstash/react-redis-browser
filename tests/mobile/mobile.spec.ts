@@ -67,13 +67,15 @@ test.beforeEach(async ({ page, baseURL, searchMode, folders, mockLog }) => {
                   .replaceAll("*", "")
                   .replaceAll(/\\(.)/g, "$1")
               : ""
+          const typeIndex = command.indexOf("TYPE")
+          const type = typeIndex < 0 ? undefined : command[typeIndex + 1]
           const matching = [
             ...keys,
             hashKey,
             longKey,
             "",
             ...(folders ? ["cache[1]:item"] : []),
-          ].filter((key) => key.startsWith(prefix))
+          ].filter((key) => key.startsWith(prefix) && (!type || getType(key) === type))
           const delimiterIndex = command.indexOf("DELIMITER")
           if (delimiterIndex >= 0) {
             // Servers without folder support reject DELIMITER
@@ -391,6 +393,39 @@ test.describe("folders", () => {
     await page.getByRole("button", { name: "Top level" }).tap()
     await expect(folder).toBeVisible()
     await expect(row).not.toBeAttached()
+  })
+
+  test("opening a folder in another tab keeps its type filter", async ({ page }) => {
+    await page.getByRole("combobox").tap()
+    await page.getByRole("option", { name: "Hash", exact: true }).tap()
+    const folder = page.locator('[data-folder="customer:"]')
+    await expect(folder).toContainText("1")
+    await folder.click({ button: "right" })
+    await page.getByRole("menuitem", { name: "Open in new tab" }).click()
+    await expect(page.locator(`[data-key="${hashKey}"]`)).toBeVisible()
+    await expect(page.getByRole("combobox")).toHaveText("Hash")
+    await expect(page.locator(`[data-key="${keys[0]}"]`)).not.toBeAttached()
+  })
+
+  test("opening a cached folder clears an unsubmitted search and resets scroll", async ({
+    page,
+  }) => {
+    await page.route("https://mobile-test.invalid/**", async (route) => {
+      const [cmd] = route.request().postDataJSON()
+      const rows = cmd.includes("customer:*")
+        ? keys.flatMap((key) => [key, "string", "1"])
+        : ["customer:", "folder", "10+", ...keys.flatMap((key) => ["other" + key, "folder", "1"])]
+      await route.fulfill({ json: [{ result: encode(["0", rows]) }] })
+    })
+    await page.reload()
+    await page.locator('[data-folder="customer:"]').tap()
+    await page.locator(`[data-key="${keys.at(-1)}"]`).scrollIntoViewIfNeeded()
+    const viewport = page.locator(".browser-sidebar [data-radix-scroll-area-viewport]")
+    expect(await viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    await page.getByPlaceholder("Search in customer").fill("draft")
+    await page.getByRole("button", { name: "Top level" }).tap()
+    await expect(page.getByPlaceholder("Search", { exact: true })).toHaveValue("")
+    await expect(page.locator('[data-folder="customer:"]')).toBeInViewport()
   })
 
   test("long-press opens folder actions without a native contextmenu event", async ({ page }) => {

@@ -21,8 +21,8 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
   const [contextKeys, setContextKeys] = useState<string[]>([])
   // Set instead of contextKeys when opening a folder menu
   const [contextFolder, setContextFolder] = useState<string>()
-  const { addTab, openKeyInNewTab, setFolder: setFolderGlobal } = useDatabrowserStore()
-  const { selectedKeys, isValuesSearchSelected, setFolder } = useTab()
+  const { addTab, openKeyInNewTab } = useDatabrowserStore()
+  const { selectedKeys, isValuesSearchSelected, setFolder, search } = useTab()
   const tabId = useTabId()
   const { keys } = useKeys()
 
@@ -109,7 +109,9 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
               Open folder
             </ContextMenuItem>
             <ContextMenuItem
-              onClick={() => setFolderGlobal(addTab(), contextFolder)}
+              onClick={() =>
+                addTab({ folder: contextFolder, search: { key: "", type: search.type } })
+              }
               className="gap-2"
             >
               <IconExternalLink size={16} />

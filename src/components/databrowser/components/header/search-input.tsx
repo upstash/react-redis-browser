@@ -57,7 +57,7 @@ export const SearchInput = () => {
     setState((current) =>
       toKeySearchPattern(current) === search.key ? current : fromKeySearchPattern(search.key)
     )
-  }, [search.key])
+  }, [search.key, folderView.folder])
 
   const [isFocus, setIsFocus] = useState(false)
   const [focusedIndex, setFocusedIndex] = useState(-1)

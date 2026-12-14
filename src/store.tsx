@@ -185,7 +185,7 @@ type DatabrowserStore = {
   // restores everything a "Close Other Tabs" etc. closed at once
   closedTabs: TabData[][]
 
-  addTab: () => TabId
+  addTab: (initial?: Pick<TabData, "folder" | "search">) => TabId
   // Opens `key` in a new tab that keeps the source tab's search, so the key is listed there too
   openKeyInNewTab: (sourceTabId: TabId, key: string, listItem?: SelectedItem) => TabId
   removeTab: (id: TabId) => void
@@ -277,11 +277,11 @@ export const storeCreator: StateCreator<DatabrowserStore> = (set, get) => {
     tabs: [],
     closedTabs: [],
 
-    addTab: () => {
+    addTab: (initial) => {
       const id = crypto.randomUUID() as TabId
 
       set((old) => ({
-        tabs: [...old.tabs, [id, createTabData(id)]],
+        tabs: [...old.tabs, [id, { ...createTabData(id), ...initial }]],
         selectedTab: id,
       }))
 
