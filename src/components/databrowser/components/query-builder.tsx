@@ -5,7 +5,7 @@ import { PREFIX } from "./databrowser-instance"
 import { QueryEditor } from "./search/query-editor"
 
 export const QueryBuilder = () => {
-  const { valuesSearch, setValuesSearchQuery } = useTab()
+  const { active, valuesSearch, setValuesSearchQuery } = useTab()
   const { data: indexDetails } = useFetchSearchIndex(valuesSearch.index)
 
   const editorValue = PREFIX + (valuesSearch.query || "{}")
@@ -20,9 +20,10 @@ export const QueryBuilder = () => {
             value={editorValue}
             onChange={(value) => {
               const queryPart = value.slice(PREFIX.length)
-              setValuesSearchQuery(queryPart)
+              setValuesSearchQuery(queryPart, "code")
             }}
             schema={indexDetails}
+            active={active}
           />
         </div>
       </div>

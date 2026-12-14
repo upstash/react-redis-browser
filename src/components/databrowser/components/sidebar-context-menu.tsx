@@ -1,6 +1,6 @@
 import { useState, type PropsWithChildren } from "react"
 import { useDatabrowserStore } from "@/store"
-import { useTab } from "@/tab-provider"
+import { useTab, useTabId } from "@/tab-provider"
 import { ContextMenuSeparator } from "@radix-ui/react-context-menu"
 import { IconCopy, IconExternalLink, IconFolderOpen, IconTrash } from "@tabler/icons-react"
 
@@ -21,20 +21,9 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
   const [contextKeys, setContextKeys] = useState<string[]>([])
   // Set instead of contextKeys when a folder row is right clicked
   const [contextFolder, setContextFolder] = useState<string>()
-  const {
-    addTab,
-    setSelectedKey: setSelectedKeyGlobal,
-    selectTab,
-    setSearch,
-    setFolder: setFolderGlobal,
-  } = useDatabrowserStore()
-  const {
-    search: currentSearch,
-    selectedKeys,
-    isValuesSearchSelected,
-    folder: currentFolder,
-    setFolder,
-  } = useTab()
+  const { addTab, openKeyInNewTab, setFolder: setFolderGlobal } = useDatabrowserStore()
+  const { selectedKeys, isValuesSearchSelected, setFolder } = useTab()
+  const tabId = useTabId()
 
   return (
     <>
@@ -99,13 +88,7 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
               Copy key
             </ContextMenuItem>
             <ContextMenuItem
-              onClick={() => {
-                const newTabId = addTab()
-                setSelectedKeyGlobal(newTabId, contextKeys[0])
-                setFolderGlobal(newTabId, currentFolder)
-                setSearch(newTabId, currentSearch)
-                selectTab(newTabId)
-              }}
+              onClick={() => openKeyInNewTab(tabId, contextKeys[0])}
               className="gap-2"
               disabled={contextKeys.length !== 1}
             >
@@ -125,11 +108,7 @@ export const SidebarContextMenu = ({ children }: PropsWithChildren) => {
               Open folder
             </ContextMenuItem>
             <ContextMenuItem
-              onClick={() => {
-                const newTabId = addTab()
-                setFolderGlobal(newTabId, contextFolder)
-                selectTab(newTabId)
-              }}
+              onClick={() => setFolderGlobal(addTab(), contextFolder)}
               className="gap-2"
             >
               <IconExternalLink size={16} />
