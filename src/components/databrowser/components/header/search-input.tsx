@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { useDatabrowserStore } from "@/store"
 import { useTab } from "@/tab-provider"
-import { IconX } from "@tabler/icons-react"
+import { IconSearch, IconX } from "@tabler/icons-react"
 
+import { escapeFlatPrefix, getFolderCrumbs } from "@/lib/folders"
 import { fromKeySearchPattern, toKeySearchPattern } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+
+import { useKeys } from "../../hooks/use-keys"
 
 const dedupeSearchHistory = (history: string[]) => {
   const seen = new Set()
@@ -45,8 +48,16 @@ export const isHistoryTab = ({
 
 export const SearchInput = () => {
   const { setSearchKey, search } = useTab()
+  const { folderView } = useKeys()
   const { searchHistory, addSearchHistory } = useDatabrowserStore()
   const [state, setState] = useState(fromKeySearchPattern(search.key))
+
+  // Opening a folder clears the search. Text that already produces the filter is kept as typed.
+  useEffect(() => {
+    setState((current) =>
+      toKeySearchPattern(current) === search.key ? current : fromKeySearchPattern(search.key)
+    )
+  }, [search.key, folderView.folder])
 
   const [isFocus, setIsFocus] = useState(false)
   const [focusedIndex, setFocusedIndex] = useState(-1)
@@ -56,16 +67,26 @@ export const SearchInput = () => {
   const inputRef = useRef<HTMLInputElement>(null)
   const historyItemRefs = useRef<(HTMLButtonElement | null)[]>([])
 
+  // Inside a folder the search is relative to it; the bar above the list shows the path
+  const prefix = folderView.enabled ? folderView.folder : ""
+  const historyPrefix = escapeFlatPrefix(prefix)
+  const folderName = prefix
+    ? getFolderCrumbs(prefix, folderView.delimiter).at(-1)?.name || "(empty)"
+    : undefined
+
   // The input holds what the user typed; only the applied filter is a glob pattern
   const handleSubmit = (value: string) => {
     const pattern = toKeySearchPattern(value)
-    addSearchHistory(pattern)
+    // History keeps the full pattern, so it only comes up again in the same folder
+    if (pattern) addSearchHistory(historyPrefix + pattern)
     setSearchKey(pattern)
     setState(value)
   }
 
   const filteredHistory = dedupeSearchHistory(
     searchHistory
+      .filter((item) => item.startsWith(historyPrefix))
+      .map((item) => item.slice(historyPrefix.length))
       .filter((item) => item.trim() !== "" && item.trim() !== "*")
       // Show stored patterns as the text that produces them
       .map((item) => fromKeySearchPattern(item))
@@ -126,11 +147,21 @@ export const SearchInput = () => {
     <div className="browser-search relative min-w-0 grow">
       <Popover open={isHistoryOpen}>
         <PopoverTrigger asChild>
-          <div className="h-8 rounded-md border border-zinc-300 font-normal">
+          <div
+            className="flex h-8 items-center rounded-md border border-zinc-300 bg-white font-normal"
+            onMouseDown={(e) => {
+              // Clicking the icon focuses the input
+              if (e.target !== inputRef.current) {
+                e.preventDefault()
+                inputRef.current?.focus()
+              }
+            }}
+          >
+            <IconSearch size={16} className="ml-2.5 shrink-0 text-zinc-400" />
             <Input
               ref={inputRef}
-              placeholder="Search"
-              className={"h-full border-none pr-6"}
+              placeholder={folderName === undefined ? "Search" : `Search in ${folderName}`}
+              className="h-full min-w-0 border-none pl-1.5 pr-6"
               onKeyDown={handleKeyDown}
               onChange={(e) => {
                 setState(e.currentTarget.value)
